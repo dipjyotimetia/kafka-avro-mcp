@@ -14,7 +14,7 @@ go test -race ./...                 # what CI runs
 go test ./pkg/runtime -run TestName # single test
 go vet ./...
 gofmt -l ./cmd ./pkg ./examples ./integration   # CI fails on any output
-golangci-lint run                   # CI uses v2.13.2, default config (no .golangci.yml)
+golangci-lint run                   # CI builds v2.15.0 from source with its own Go (install-mode: goinstall); default config
 
 # Integration tests (Redpanda via testcontainers; needs Docker). Separate Go module.
 cd integration && go test ./...

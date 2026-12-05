@@ -51,13 +51,16 @@ jobs:
         with: { go-version: '1.27.x' }
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          # Must be built with a Go at least as new as this module targets, or
-          # it refuses to load the config. v2.13.2's release binaries are
-          # built with Go 1.27.0.
-          version: v2.13.2
+          # Build golangci-lint with the Go that setup-go installed. A
+          # prebuilt release binary is tied to the Go it was built with and
+          # fails to read the export data of a newer Go patch release (Go
+          # 1.27.4 broke v2.13.2's Go 1.27.0 binary), so the two must not drift.
+          version: v2.15.0
+          install-mode: goinstall
       # The integration module is linted separately, since golangci-lint
       # stops at a nested go.mod.
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          version: v2.13.2
+          version: v2.15.0
+          install-mode: goinstall
           working-directory: integration
