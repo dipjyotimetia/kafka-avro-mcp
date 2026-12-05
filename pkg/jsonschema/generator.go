@@ -96,7 +96,7 @@ func (c *converter) record(record avroRecord, enclosing string, root bool) (any,
 	}
 	inner := namespaceOf(name)
 
-	properties := make(map[string]any, len(record.Fields))
+	properties := newOrderedObject()
 	required := make([]string, 0, len(record.Fields))
 	for _, field := range record.Fields {
 		value, err := c.typeSchema(field.Type, inner)
@@ -111,7 +111,7 @@ func (c *converter) record(record avroRecord, enclosing string, root bool) (any,
 			annotated["description"] = field.Doc
 			value = annotated
 		}
-		properties[field.Name] = value
+		properties.set(field.Name, value)
 		// A field is optional exactly when Avro can supply a value for it,
 		// which means it declares a default. Being nullable is not enough:
 		// the encoder raises "missing key" for a nullable field with no
@@ -223,12 +223,15 @@ func (c *converter) typeSchema(raw json.RawMessage, enclosing string) (any, erro
 			return nil, err
 		}
 		return map[string]any{"type": "object", "additionalProperties": values}, nil
+	case "fixed":
+		return nil, fmt.Errorf("unsupported Avro type %q", kind)
 	default:
-		schema, ok := primitiveSchema(kind)
-		if !ok {
-			return nil, fmt.Errorf("unsupported Avro type %q", kind)
+		if schema, ok := primitiveSchema(kind); ok {
+			return schema, nil
 		}
-		return schema, nil
+		// {"type":"Name"} is the object form of a reference to a named type,
+		// equivalent to the bare string "Name".
+		return c.typeSchema(complex.Type, enclosing)
 	}
 }
 
@@ -402,19 +405,29 @@ func MarkKey(input []byte, field string) ([]byte, error) {
 		return input, nil
 	}
 	// UseNumber keeps the long bounds exact; a float64 round trip would widen
-	// 2^63-1 to 9223372036854776000.
+	// 2^63-1 to 9223372036854776000. The ordered decode keeps properties in
+	// Avro field order.
 	decoder := json.NewDecoder(bytes.NewReader(input))
 	decoder.UseNumber()
-	var schema map[string]any
-	if err := decoder.Decode(&schema); err != nil {
+	decoded, err := decodeOrdered(decoder)
+	if err != nil {
 		return nil, fmt.Errorf("decode input schema: %w", err)
 	}
-	properties, _ := schema["properties"].(map[string]any)
-	property, ok := properties[field].(map[string]any)
+	schema, ok := decoded.(*orderedObject)
 	if !ok {
+		return nil, fmt.Errorf("input schema is not a JSON object")
+	}
+	rawProperties, _ := schema.get("properties")
+	properties, _ := rawProperties.(*orderedObject)
+	var property *orderedObject
+	if properties != nil {
+		rawProperty, _ := properties.get(field)
+		property, _ = rawProperty.(*orderedObject)
+	}
+	if property == nil {
 		return nil, fmt.Errorf("key field %q is not a property of the input schema", field)
 	}
-	property["minLength"] = 1
+	property.set("minLength", 1)
 	return json.Marshal(schema)
 }
 

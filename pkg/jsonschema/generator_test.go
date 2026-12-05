@@ -331,3 +331,49 @@ func TestConvertRejectsEmptyEnum(t *testing.T) {
 		t.Fatal("Convert() accepted an enum with no symbols")
 	}
 }
+
+// {"type":"Name"} is the object form of a reference; avro.Parse accepts it,
+// so the converter must too.
+func TestConvertResolvesObjectFormReference(t *testing.T) {
+	got := convert(t, `{"type":"record","name":"E","namespace":"n","fields":[
+		{"name":"a","type":{"type":"record","name":"A","fields":[{"name":"s","type":"string"}]}},
+		{"name":"b","type":{"type":"A"}},
+		{"name":"c","type":{"type":"n.A"}}]}`)
+	assertRefsResolve(t, got)
+	properties := got["properties"].(map[string]any)
+	for _, field := range []string{"b", "c"} {
+		if ref := properties[field].(map[string]any)["$ref"]; ref != "#/$defs/n.A" {
+			t.Errorf("%s = %v, want a $ref to n.A", field, properties[field])
+		}
+	}
+	if _, err := Convert([]byte(`{"type":"record","name":"E","fields":[{"name":"b","type":{"type":"Missing"}}]}`)); err == nil {
+		t.Error("Convert() accepted an object-form reference to an undefined type")
+	}
+}
+
+// Tools present their parameters in the order the contract declares them, not
+// alphabetically; MarkKey must not re-sort them either.
+func TestConvertKeepsAvroFieldOrder(t *testing.T) {
+	converted, err := Convert([]byte(`{"type":"record","name":"E","fields":[
+		{"name":"zeta","type":"string"},{"name":"alpha","type":"long"},{"name":"mid","type":{"type":"record","name":"M","fields":[{"name":"y","type":"int"},{"name":"b","type":"int"}]}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	marked, err := MarkKey(converted, "zeta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, document := range [][]byte{converted, marked} {
+		text := string(document)
+		zeta, alpha, mid := strings.Index(text, `"zeta"`), strings.Index(text, `"alpha"`), strings.Index(text, `"mid"`)
+		if zeta > alpha || alpha > mid {
+			t.Errorf("root properties out of Avro order: %s", text)
+		}
+		if strings.Index(text, `"y"`) > strings.Index(text, `"b"`) {
+			t.Errorf("nested record properties out of Avro order: %s", text)
+		}
+	}
+	if !strings.Contains(string(marked), `"maximum":9223372036854775807`) || !strings.Contains(string(marked), `"minLength":1`) {
+		t.Errorf("MarkKey lost the long bound or the key constraint: %s", marked)
+	}
+}

@@ -8,6 +8,7 @@ require (
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/twmb/avro v1.11.0
 	github.com/twmb/franz-go v1.22.4
+	github.com/twmb/franz-go/pkg/kfake v0.0.0-20261202171748-8112c51a2cb3
 	github.com/twmb/franz-go/pkg/sr v1.9.0
 	go.yaml.in/yaml/v3 v3.0.6
 )

@@ -208,7 +208,7 @@ Payload checks run before the registry lookup, so a registry outage never masks 
 
 | Option | Default | Purpose |
 |---|---|---|
-| `runtime.WithMaxMessageBytes` | 1 MiB | Ceiling on the produced record (wire header + Avro payload + key). |
+| `runtime.WithMaxMessageBytes` | 999,000 bytes | Ceiling on the produced record (wire header + Avro payload + key). Fits Kafka's default `max.message.bytes` (1,000,012 per batch); raise it only together with the topic limit and `kgo.ProducerBatchMaxBytes`. |
 | `runtime.WithPublishTimeout` | 30s | Bound on each publish, registry lookup included. |
 | `runtime.WithLogger` | `slog.Default()` | Destination for failure detail and the publish audit log. |
 

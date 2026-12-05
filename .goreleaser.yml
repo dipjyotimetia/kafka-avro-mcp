@@ -82,6 +82,14 @@ homebrew_casks:
     description: "Avro event contract → static Go MCP Kafka publish tools generator"
     binaries:
       - avro-gen-go-mcp
+    # The binary is not signed or notarized, so Gatekeeper would block the
+    # quarantined download on first run. Clear the attribute on install.
+    hooks:
+      post:
+        install: |
+          if OS.mac?
+            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/avro-gen-go-mcp"]
+          end
     commit_author:
       name: goreleaserbot
       email: bot@goreleaser.com
