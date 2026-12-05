@@ -103,3 +103,24 @@ func TestWrapMCPGoPreservesIntegerPrecisionFromTheWire(t *testing.T) {
 		t.Fatalf("published id = %v, want %d (the wire value, not its float64 rounding)", decoded["id"], int64(id))
 	}
 }
+
+// "arguments" is optional in MCP. A tool whose fields all have defaults must
+// accept a call without it, as the go-sdk adapter does.
+func TestWrapMCPGoAcceptsACallWithoutArguments(t *testing.T) {
+	const schema = `{"type":"record","name":"Event","fields":[{"name":"note","type":"string","default":"none"}]}`
+	input, err := jsonschema.Convert([]byte(schema))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcpServer := server.NewMCPServer("test", "0.0.1")
+	publisher := &publisherStub{}
+	runtime.RegisterTool(mcpgo.Wrap(mcpServer), runtime.NewService(resolverStub{id: 1}, publisher),
+		runtime.Tool{Name: "publish", Topic: "orders.created", Subject: "orders.created-value", Schema: []byte(schema)},
+		json.RawMessage(input), "Publish.")
+	response := mcpServer.HandleMessage(context.Background(), json.RawMessage(
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"publish"}}`))
+	if publisher.event.Topic == "" {
+		encoded, _ := json.Marshal(response)
+		t.Fatalf("nothing was published: %s", encoded)
+	}
+}

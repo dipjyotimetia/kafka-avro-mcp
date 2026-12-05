@@ -9,8 +9,20 @@ permissions:
   contents: write
 
 jobs:
+  # A tag is not proof the commit passed CI; test it before publishing.
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version: '1.27.x' }
+      - run: go test -race ./...
+
   goreleaser:
     name: GoReleaser
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -33,6 +45,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Personal access token with contents:write on dipjyotimetia/homebrew-tap.
-          # Falls back to GITHUB_TOKEN if absent so a release still publishes
-          # binaries even when the tap isn't wired up yet.
-          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
+          # GITHUB_TOKEN cannot push to another repository, so when this secret
+          # is absent the cask upload is skipped (see .goreleaser.yml) and the
+          # GitHub release still publishes.
+          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}

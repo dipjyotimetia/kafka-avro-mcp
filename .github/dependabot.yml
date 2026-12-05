@@ -1,0 +1,16 @@
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      go-deps: { patterns: ["*"] }
+  # Separate module so testcontainers stays out of the library's go.mod.
+  - package-ecosystem: gomod
+    directory: /integration
+    schedule: { interval: weekly }
+    groups:
+      integration-deps: { patterns: ["*"] }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }

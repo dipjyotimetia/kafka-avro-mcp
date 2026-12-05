@@ -75,7 +75,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	switch command {
 	case "generate":
 		if *registryURL != "" || *registryUser != "" {
-			return fmt.Errorf("--registry-url and --registry-user do not apply to %q", command)
+			return usageError{fmt.Sprintf("--registry-url and --registry-user do not apply to %q", command)}
 		}
 		if *out == "" {
 			flags.Usage()
@@ -84,7 +84,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return generator.Generate(*config, *out)
 	default:
 		if *out != "" {
-			return fmt.Errorf("--out does not apply to %q", command)
+			return usageError{fmt.Sprintf("--out does not apply to %q", command)}
 		}
 		checker, err := registryChecker(*registryURL, *registryUser)
 		if err != nil {

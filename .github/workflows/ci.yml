@@ -6,6 +6,9 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -28,11 +31,17 @@ jobs:
       # the library's go.mod; run it here where a Docker daemon is available.
       - run: go vet ./...
         working-directory: integration
-      - run: go test ./...
+      - run: go test -race ./...
         working-directory: integration
       - run: go run ./cmd/avro-gen-go-mcp validate --config examples/orders/kafka.mcp.yaml
       - run: go run ./cmd/avro-gen-go-mcp generate --config examples/orders/kafka.mcp.yaml --out examples/orders/gen
-      - run: git diff --exit-code
+      # git diff alone misses untracked files, e.g. a new file the generator
+      # started writing.
+      - name: Check generated code is committed
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            git status --porcelain; git diff; exit 1
+          fi
 
   lint:
     runs-on: ubuntu-latest

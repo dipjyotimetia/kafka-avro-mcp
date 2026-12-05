@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -53,7 +54,12 @@ func (r *RegistryResolver) Resolve(ctx context.Context, subject string, local []
 	r.mu.Unlock()
 	found, err := r.Client.LookupSchema(ctx, subject, sr.Schema{Schema: string(local), Type: sr.TypeAvro})
 	if err != nil {
-		return 0, fmt.Errorf("exact schema is not registered: %w", err)
+		// 40401 subject not found, 40403 schema not found under the subject.
+		var response *sr.ResponseError
+		if errors.As(err, &response) && (response.ErrorCode == 40401 || response.ErrorCode == 40403) {
+			return 0, fmt.Errorf("exact schema is not registered under subject %q: %w", subject, err)
+		}
+		return 0, fmt.Errorf("schema registry lookup for subject %q failed: %w", subject, err)
 	}
 	r.mu.Lock()
 	if r.ids == nil {

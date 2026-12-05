@@ -303,3 +303,31 @@ func TestMarkKeyPreservesLongBoundsExactly(t *testing.T) {
 		t.Fatalf("marked schema %s does not contain %s", marked, want)
 	}
 }
+
+// Avro attribute names are case-sensitive: "Default" or "TYPE" is plain
+// metadata to the parser, and must not change the advertised contract.
+func TestConvertIgnoresAttributeNamesThatDifferOnlyInCase(t *testing.T) {
+	got := convert(t, `{"type":"record","name":"E","fields":[
+		{"name":"id","type":"string","Default":"x"},
+		{"name":"n","type":"string","TYPE":"int"},
+		{"name":"u","type":{"type":"string","LogicalType":"uuid"}},
+		{"name":"r","type":{"type":"record","name":"R","Namespace":"b","fields":[{"name":"s","type":"string"}]}},
+		{"name":"again","type":"R"}]}`)
+	required, _ := got["required"].([]any)
+	if len(required) != 5 {
+		t.Errorf("required = %v, want every field (none declares a real default)", required)
+	}
+	properties := got["properties"].(map[string]any)
+	if kind := properties["n"].(map[string]any)["type"]; kind != "string" {
+		t.Errorf("n advertised as %v, want string", kind)
+	}
+	if err := ValidateKey("id", []byte(`{"type":"record","name":"E","fields":[{"name":"id","type":"string","Default":"x"}]}`)); err != nil {
+		t.Errorf("ValidateKey() rejected a key whose only extra attribute is metadata: %v", err)
+	}
+}
+
+func TestConvertRejectsEmptyEnum(t *testing.T) {
+	if _, err := Convert([]byte(`{"type":"record","name":"E","fields":[{"name":"s","type":{"type":"enum","name":"S","symbols":[]}}]}`)); err == nil {
+		t.Fatal("Convert() accepted an enum with no symbols")
+	}
+}

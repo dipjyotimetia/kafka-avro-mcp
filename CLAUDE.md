@@ -51,6 +51,6 @@ Pipeline: manifest -> Avro schema -> JSON Schema -> generated Go -> runtime.
 
 ## Deliberate constraints (V1)
 
-Supported: record roots, primitives, nested records, arrays, maps, enums, nullable unions. Intentionally unsupported: caller-controlled topics, schema registration, headers, consumers, `fixed`, spec-defined logical types, non-nullable multi-branch unions. Unknown/misplaced `logicalType` is ignored per the Avro spec. A field is optional in JSON Schema only if it has an Avro default (nullable alone is not enough); `int`/`long` advertise their 32/64-bit bounds.
+Supported: record roots, primitives, nested records, arrays, maps, enums, nullable unions. Intentionally unsupported: caller-controlled topics, schema registration, headers, consumers, `fixed`, spec-defined logical types, non-nullable multi-branch unions. Unknown/misplaced `logicalType` is ignored per the Avro spec. A field is optional in JSON Schema only if it has an Avro default (nullable alone is not enough); `int`/`long` advertise their 32/64-bit bounds and `float`/`double` their finite range (the encoder would otherwise saturate to ±Inf). Avro attribute keys are matched case-sensitively; empty enums are rejected.
 
 Registry passwords are read only from `$SCHEMA_REGISTRY_PASSWORD`, never from a flag.

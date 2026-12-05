@@ -1,6 +1,9 @@
 package manifest
 
-import "testing"
+import (
+	"path/filepath"
+	"testing"
+)
 
 func TestLoadRequiresExplicitRegistrySubjectAndValidStringKey(t *testing.T) {
 	config, err := Load([]byte(`
@@ -134,7 +137,7 @@ func TestLoadRejectsSubjectsUnsafeInARegistryURL(t *testing.T) {
 
 // The package name is interpolated straight into the generated source.
 func TestLoadRejectsPackageNamesThatAreNotGoIdentifiers(t *testing.T) {
-	for _, pkg := range []string{"my-events", "2events", "my events", "func", "range"} {
+	for _, pkg := range []string{"my-events", "2events", "my events", "func", "range", "_", "init"} {
 		if _, err := Load(manifestWith(pkg, "orders.created", "orders.created-value")); err == nil {
 			t.Errorf("Load() accepted %q as a Go package name", pkg)
 		}
@@ -187,5 +190,27 @@ events:
 		if _, err := Load([]byte(manifest)); err == nil {
 			t.Errorf("%s: Load() succeeded", name)
 		}
+	}
+}
+
+// Only the first YAML document used to be read, so a malformed trailing one
+// passed unnoticed.
+func TestLoadRejectsMoreThanOneDocument(t *testing.T) {
+	data := append(manifestWith("events", "orders.created", "orders.created-value"), []byte("---\ngarbage: [\n")...)
+	if _, err := Load(data); err == nil {
+		t.Fatal("Load() accepted a manifest with a second document")
+	}
+}
+
+func TestSchemaPathHonoursAbsolutePaths(t *testing.T) {
+	if got := SchemaPath("/repo/events/kafka.mcp.yaml", "order.avsc"); got != filepath.FromSlash("/repo/events/order.avsc") {
+		t.Errorf("relative path resolved to %q", got)
+	}
+	abs, err := filepath.Abs("order.avsc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := SchemaPath("/repo/events/kafka.mcp.yaml", abs); got != abs {
+		t.Errorf("absolute path resolved to %q, want %q", got, abs)
 	}
 }

@@ -54,6 +54,10 @@ func Convert(schemaJSON []byte) ([]byte, error) {
 	if _, err := avro.Parse(string(schemaJSON)); err != nil {
 		return nil, fmt.Errorf("parse Avro schema: %w", err)
 	}
+	schemaJSON, err := canonical(schemaJSON)
+	if err != nil {
+		return nil, fmt.Errorf("decode Avro schema: %w", err)
+	}
 	var root avroRecord
 	if err := json.Unmarshal(schemaJSON, &root); err != nil {
 		return nil, fmt.Errorf("decode Avro schema: %w", err)
@@ -192,6 +196,11 @@ func (c *converter) typeSchema(raw json.RawMessage, enclosing string) (any, erro
 	case "record":
 		return c.record(complex, enclosing, false)
 	case "enum":
+		// avro.Parse accepts an empty enum, but no value can satisfy it and
+		// no default can name a symbol, so the tool could never be called.
+		if len(complex.Symbols) == 0 {
+			return nil, fmt.Errorf("enum %q declares no symbols", complex.Name)
+		}
 		// Emitted inline, as it always has been, but also registered so a
 		// later reference to the same enum has something to resolve against.
 		schema := map[string]any{"type": "string", "enum": complex.Symbols}
@@ -331,8 +340,13 @@ func primitiveSchema(kind string) (map[string]any, bool) {
 		return map[string]any{"type": "integer", "minimum": math.MinInt32, "maximum": math.MaxInt32}, true
 	case "long":
 		return map[string]any{"type": "integer", "minimum": int64(math.MinInt64), "maximum": int64(math.MaxInt64)}, true
-	case "float", "double":
-		return map[string]any{"type": "number"}, true
+	// The Avro encoder saturates an out-of-range number to ±Inf instead of
+	// failing, so the finite range is advertised and enforced like the
+	// integers' is.
+	case "float":
+		return map[string]any{"type": "number", "minimum": -math.MaxFloat32, "maximum": math.MaxFloat32}, true
+	case "double":
+		return map[string]any{"type": "number", "minimum": -math.MaxFloat64, "maximum": math.MaxFloat64}, true
 	case "string":
 		return map[string]any{"type": "string"}, true
 	case "bytes":
@@ -355,6 +369,10 @@ func ValidateKey(field string, schemaJSON []byte) error {
 			Type    json.RawMessage `json:"type"`
 			Default json.RawMessage `json:"default"`
 		} `json:"fields"`
+	}
+	schemaJSON, err := canonical(schemaJSON)
+	if err != nil {
+		return err
 	}
 	if err := json.Unmarshal(schemaJSON, &root); err != nil {
 		return err
@@ -413,4 +431,43 @@ func plainString(raw json.RawMessage) bool {
 		Logical string `json:"logicalType"`
 	}
 	return json.Unmarshal(raw, &declaration) == nil && declaration.Type == "string" && !logicalType(declaration.Logical, "string")
+}
+
+// avroAttributes are the schema attributes this package reads.
+var avroAttributes = []string{"type", "name", "namespace", "doc", "fields", "symbols", "items", "values", "logicalType", "default"}
+
+// canonical removes every object key that differs from an Avro attribute only
+// in letter case, such as "Default" or "TYPE". encoding/json matches struct
+// tags without regard to case, while Avro attribute names are case-sensitive
+// and treats such keys as plain metadata; left in, they would make the JSON
+// Schema disagree with the schema the encoder actually uses. Default values
+// are data, not schema, and are left as written.
+func canonical(schemaJSON []byte) ([]byte, error) {
+	decoder := json.NewDecoder(bytes.NewReader(schemaJSON))
+	decoder.UseNumber()
+	var document any
+	if err := decoder.Decode(&document); err != nil {
+		return nil, err
+	}
+	return json.Marshal(stripCaseVariants(document))
+}
+
+func stripCaseVariants(node any) any {
+	switch value := node.(type) {
+	case map[string]any:
+		for key, child := range value {
+			if !slices.Contains(avroAttributes, key) && slices.ContainsFunc(avroAttributes, func(attribute string) bool { return strings.EqualFold(attribute, key) }) {
+				delete(value, key)
+				continue
+			}
+			if key != "default" {
+				value[key] = stripCaseVariants(child)
+			}
+		}
+	case []any:
+		for i, child := range value {
+			value[i] = stripCaseVariants(child)
+		}
+	}
+	return node
 }

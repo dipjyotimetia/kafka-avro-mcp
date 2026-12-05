@@ -27,6 +27,11 @@ func (a *adapter) AddTool(tool runtime.ToolDefinition, handler runtime.ToolHandl
 		// lossy copy. RawArguments is the untouched wire JSON, which is what
 		// CallToolRequest.Arguments is defined to carry.
 		arguments, ok := request.GetRawArguments().(json.RawMessage)
+		if !ok && request.Params.Arguments == nil {
+			// "arguments" is optional in MCP; treat it as an empty object, as
+			// the go-sdk adapter does, rather than marshalling it to null.
+			arguments, ok = nil, true
+		}
 		if !ok {
 			var err error
 			if arguments, err = json.Marshal(request.Params.Arguments); err != nil {

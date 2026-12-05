@@ -13,7 +13,8 @@ project_name: kafka-avro-mcp
 
 before:
   hooks:
-    - go mod tidy
+    # Fail rather than rewrite go.mod/go.sum: binaries must build from the tag.
+    - go mod tidy -diff
     - go vet ./...
 
 builds:
@@ -75,6 +76,7 @@ homebrew_casks:
       name: homebrew-tap
       branch: main
       token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    skip_upload: '{{ if index .Env "HOMEBREW_TAP_GITHUB_TOKEN" }}false{{ else }}true{{ end }}'
     directory: Casks
     homepage: "https://github.com/dipjyotimetia/kafka-avro-mcp"
     description: "Avro event contract → static Go MCP Kafka publish tools generator"

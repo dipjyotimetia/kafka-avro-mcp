@@ -355,3 +355,21 @@ func TestRegisterToolAcceptsLongBounds(t *testing.T) {
 		t.Error("a long beyond int64 was accepted")
 	}
 }
+
+// The Avro encoder saturates an out-of-range float or double to ±Inf instead
+// of failing; the advertised bounds have to reject it first.
+func TestToolRejectsFloatingPointOverflow(t *testing.T) {
+	for _, tc := range []struct{ kind, value string }{
+		{"float", "1e39"}, {"float", "-1e39"}, {"double", "1e400"}, {"double", "-1e400"},
+	} {
+		schema := `{"type":"record","name":"E","fields":[{"name":"v","type":"` + tc.kind + `"}]}`
+		result, publisher := publishThroughTool(t, schema, `{"v":`+tc.value+`}`)
+		if !result.IsError || publisher.event.Topic != "" {
+			t.Errorf("%s %s: result = %+v, want a rejection before publishing", tc.kind, tc.value, result)
+		}
+	}
+	result, _ := publishThroughTool(t, `{"type":"record","name":"E","fields":[{"name":"v","type":"double"}]}`, `{"v":1.5e300}`)
+	if result.IsError {
+		t.Errorf("in-range double rejected: %s", result.Error)
+	}
+}

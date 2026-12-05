@@ -28,7 +28,8 @@ func TestRunRejectsMisuseAsUsageErrors(t *testing.T) {
 	}
 }
 
-// A flag that does nothing for the chosen subcommand is reported, not ignored.
+// A flag that does nothing for the chosen subcommand is reported as a usage
+// mistake (exit 2), not ignored.
 func TestRunRejectsFlagsForTheOtherSubcommand(t *testing.T) {
 	for name, args := range map[string][]string{
 		"registry flag on generate": {"generate", "--config", exampleConfig, "--out", t.TempDir(), "--registry-url", "http://registry"},
@@ -36,8 +37,8 @@ func TestRunRejectsFlagsForTheOtherSubcommand(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := run(args, io.Discard, io.Discard)
-			if err == nil || errors.As(err, new(usageError)) {
-				t.Fatalf("run(%q) error = %v, want a non-usage error", args, err)
+			if !errors.As(err, new(usageError)) {
+				t.Fatalf("run(%q) error = %v, want a usage error", args, err)
 			}
 		})
 	}

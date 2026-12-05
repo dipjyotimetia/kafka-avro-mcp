@@ -233,7 +233,7 @@ avro-gen-go-mcp generate --config <manifest> --out <dir>
 avro-gen-go-mcp validate --config <manifest> [--registry-url <url>] [--registry-user <user>]
 ```
 
-With `--registry-url`, `validate` also confirms that each subject already holds the schema and that it is compatible with the subject's latest version. It never registers anything, so it is safe to run in CI:
+With `--registry-url`, `validate` also confirms that each subject already holds the schema and that it passes the subject's configured compatibility policy (a `*_TRANSITIVE` level is checked against every version). It never registers anything, so it is safe to run in CI:
 
 ```bash
 avro-gen-go-mcp validate --config kafka.mcp.yaml --registry-url https://registry.example --registry-user ci

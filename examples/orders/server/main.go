@@ -22,9 +22,12 @@ import (
 	"crypto/tls"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	events "github.com/dipjyotimetia/kafka-avro-mcp/examples/orders/gen"
@@ -38,7 +41,13 @@ import (
 )
 
 func main() {
-	if err := run(context.Background()); err != nil {
+	// MCP hosts stop stdio servers with SIGINT or SIGTERM; cancelling the
+	// context lets the deferred producer Close run instead of dropping
+	// broker connections mid-produce.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx)
+	stop()
+	if err != nil {
 		slog.Error("server stopped", "error", err)
 		os.Exit(1)
 	}
@@ -55,12 +64,20 @@ func run(ctx context.Context) error {
 	// corrupt the protocol stream. Logs go to stderr.
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
+	seeds := splitBrokers(brokers)
+	if len(seeds) == 0 {
+		return fmt.Errorf("KAFKA_BROKERS names no broker")
+	}
+
 	tlsConfig, mechanism, err := kafkaSecurity(os.Getenv)
 	if err != nil {
 		return err
 	}
+	if mechanism != nil && mechanism.Name() == "PLAIN" && tlsConfig == nil {
+		logger.Warn("SASL/PLAIN without KAFKA_TLS sends the password in cleartext")
+	}
 	options := []kgo.Opt{
-		kgo.SeedBrokers(strings.Split(brokers, ",")...),
+		kgo.SeedBrokers(seeds...),
 		// Publishing is not idempotent at the tool level — each call is a new
 		// record — but the producer should not turn one call into duplicates.
 		kgo.RequiredAcks(kgo.AllISRAcks()),
@@ -94,7 +111,7 @@ func run(ctx context.Context) error {
 	server := gomcp.NewServer(&gomcp.Implementation{Name: "kafka-avro-mcp", Version: "0.1.0"}, nil)
 	events.RegisterTools(gosdk.Wrap(server), service)
 
-	logger.Info("serving MCP over stdio", "brokers", brokers, "registry", registryURL)
+	logger.Info("serving MCP over stdio", "brokers", seeds, "registry", redactURL(registryURL))
 	return server.Run(ctx, &gomcp.StdioTransport{})
 }
 
@@ -131,4 +148,25 @@ func kafkaSecurity(getenv func(string) string) (*tls.Config, sasl.Mechanism, err
 	default:
 		return nil, nil, fmt.Errorf("KAFKA_SASL_MECHANISM %q is not one of PLAIN, SCRAM-SHA-256, SCRAM-SHA-512", name)
 	}
+}
+
+// splitBrokers turns a comma-separated broker list into seeds, dropping the
+// blanks and surrounding spaces that "a:9092, b:9092," would otherwise leave.
+func splitBrokers(list string) []string {
+	var seeds []string
+	for _, broker := range strings.Split(list, ",") {
+		if broker = strings.TrimSpace(broker); broker != "" {
+			seeds = append(seeds, broker)
+		}
+	}
+	return seeds
+}
+
+// redactURL masks any password embedded in a URL before it reaches the logs.
+func redactURL(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return "(unparseable URL)"
+	}
+	return parsed.Redacted()
 }
