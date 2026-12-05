@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/twmb/franz-go/pkg/sr"
@@ -95,7 +96,7 @@ func fakeRegistry(t *testing.T, registered, compatible bool) (*sr.Client, *strin
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"subject": "events-value", "version": 1, "id": 7, "schema": `{"type":"string"}`})
-		case r.Method == http.MethodPost && r.URL.Path == "/compatibility/subjects/events-value/versions/latest":
+		case r.Method == http.MethodPost && r.URL.Path == "/compatibility/subjects/events-value/versions":
 			compatibilityPath = r.URL.Path
 			_ = json.NewEncoder(w).Encode(map[string]any{"is_compatible": compatible})
 		default:
@@ -120,9 +121,10 @@ func TestRegistryCheckerRequiresRegisteredSchemaCompatibleWithLatest(t *testing.
 		t.Fatalf("Check() error = %v", err)
 	}
 	// Checking against the looked-up version would compare the schema with
-	// itself and never fail; the gate must ask about the latest version.
-	if *path != "/compatibility/subjects/events-value/versions/latest" {
-		t.Errorf("compatibility checked at %q, want the latest version", *path)
+	// itself and never fail; the gate must ask about the subject's policy,
+	// which for a *_TRANSITIVE level covers every version.
+	if *path != "/compatibility/subjects/events-value/versions" {
+		t.Errorf("compatibility checked at %q, want the subject policy endpoint", *path)
 	}
 
 	client, _ = fakeRegistry(t, false, true)
@@ -137,5 +139,30 @@ func TestRegistryCheckerRequiresRegisteredSchemaCompatibleWithLatest(t *testing.
 
 	if err := (RegistryChecker{}).Check(ctx, "events-value", schema); err == nil {
 		t.Error("Check() succeeded without a client")
+	}
+}
+
+// Only a 40401/40403 means "not registered"; an auth or network failure must
+// not send the operator off registering a schema that is already there.
+func TestRegistryCheckerDistinguishesLookupFailureFromUnregistered(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/vnd.schemaregistry.v1+json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error_code": 40101, "message": "Unauthorized"})
+	}))
+	t.Cleanup(server.Close)
+	client, err := sr.NewClient(sr.URLs(server.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = (RegistryChecker{Client: client}).Check(context.Background(), "events-value", []byte(`{"type":"string"}`))
+	if err == nil || strings.Contains(err.Error(), "not registered") {
+		t.Fatalf("Check() error = %v, want a lookup failure that is not reported as unregistered", err)
+	}
+
+	client, _ = fakeRegistry(t, false, true)
+	err = (RegistryChecker{Client: client}).Check(context.Background(), "events-value", []byte(`{"type":"string"}`))
+	if err == nil || !strings.Contains(err.Error(), "not registered") {
+		t.Fatalf("Check() error = %v, want \"not registered\" for a 40403", err)
 	}
 }

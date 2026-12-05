@@ -54,6 +54,10 @@ func Convert(schemaJSON []byte) ([]byte, error) {
 	if _, err := avro.Parse(string(schemaJSON)); err != nil {
 		return nil, fmt.Errorf("parse Avro schema: %w", err)
 	}
+	schemaJSON, err := canonical(schemaJSON)
+	if err != nil {
+		return nil, fmt.Errorf("decode Avro schema: %w", err)
+	}
 	var root avroRecord
 	if err := json.Unmarshal(schemaJSON, &root); err != nil {
 		return nil, fmt.Errorf("decode Avro schema: %w", err)
@@ -92,7 +96,7 @@ func (c *converter) record(record avroRecord, enclosing string, root bool) (any,
 	}
 	inner := namespaceOf(name)
 
-	properties := make(map[string]any, len(record.Fields))
+	properties := newOrderedObject()
 	required := make([]string, 0, len(record.Fields))
 	for _, field := range record.Fields {
 		value, err := c.typeSchema(field.Type, inner)
@@ -107,7 +111,7 @@ func (c *converter) record(record avroRecord, enclosing string, root bool) (any,
 			annotated["description"] = field.Doc
 			value = annotated
 		}
-		properties[field.Name] = value
+		properties.set(field.Name, value)
 		// A field is optional exactly when Avro can supply a value for it,
 		// which means it declares a default. Being nullable is not enough:
 		// the encoder raises "missing key" for a nullable field with no
@@ -192,6 +196,11 @@ func (c *converter) typeSchema(raw json.RawMessage, enclosing string) (any, erro
 	case "record":
 		return c.record(complex, enclosing, false)
 	case "enum":
+		// avro.Parse accepts an empty enum, but no value can satisfy it and
+		// no default can name a symbol, so the tool could never be called.
+		if len(complex.Symbols) == 0 {
+			return nil, fmt.Errorf("enum %q declares no symbols", complex.Name)
+		}
 		// Emitted inline, as it always has been, but also registered so a
 		// later reference to the same enum has something to resolve against.
 		schema := map[string]any{"type": "string", "enum": complex.Symbols}
@@ -214,12 +223,15 @@ func (c *converter) typeSchema(raw json.RawMessage, enclosing string) (any, erro
 			return nil, err
 		}
 		return map[string]any{"type": "object", "additionalProperties": values}, nil
+	case "fixed":
+		return nil, fmt.Errorf("unsupported Avro type %q", kind)
 	default:
-		schema, ok := primitiveSchema(kind)
-		if !ok {
-			return nil, fmt.Errorf("unsupported Avro type %q", kind)
+		if schema, ok := primitiveSchema(kind); ok {
+			return schema, nil
 		}
-		return schema, nil
+		// {"type":"Name"} is the object form of a reference to a named type,
+		// equivalent to the bare string "Name".
+		return c.typeSchema(complex.Type, enclosing)
 	}
 }
 
@@ -331,8 +343,13 @@ func primitiveSchema(kind string) (map[string]any, bool) {
 		return map[string]any{"type": "integer", "minimum": math.MinInt32, "maximum": math.MaxInt32}, true
 	case "long":
 		return map[string]any{"type": "integer", "minimum": int64(math.MinInt64), "maximum": int64(math.MaxInt64)}, true
-	case "float", "double":
-		return map[string]any{"type": "number"}, true
+	// The Avro encoder saturates an out-of-range number to ±Inf instead of
+	// failing, so the finite range is advertised and enforced like the
+	// integers' is.
+	case "float":
+		return map[string]any{"type": "number", "minimum": -math.MaxFloat32, "maximum": math.MaxFloat32}, true
+	case "double":
+		return map[string]any{"type": "number", "minimum": -math.MaxFloat64, "maximum": math.MaxFloat64}, true
 	case "string":
 		return map[string]any{"type": "string"}, true
 	case "bytes":
@@ -355,6 +372,10 @@ func ValidateKey(field string, schemaJSON []byte) error {
 			Type    json.RawMessage `json:"type"`
 			Default json.RawMessage `json:"default"`
 		} `json:"fields"`
+	}
+	schemaJSON, err := canonical(schemaJSON)
+	if err != nil {
+		return err
 	}
 	if err := json.Unmarshal(schemaJSON, &root); err != nil {
 		return err
@@ -384,19 +405,29 @@ func MarkKey(input []byte, field string) ([]byte, error) {
 		return input, nil
 	}
 	// UseNumber keeps the long bounds exact; a float64 round trip would widen
-	// 2^63-1 to 9223372036854776000.
+	// 2^63-1 to 9223372036854776000. The ordered decode keeps properties in
+	// Avro field order.
 	decoder := json.NewDecoder(bytes.NewReader(input))
 	decoder.UseNumber()
-	var schema map[string]any
-	if err := decoder.Decode(&schema); err != nil {
+	decoded, err := decodeOrdered(decoder)
+	if err != nil {
 		return nil, fmt.Errorf("decode input schema: %w", err)
 	}
-	properties, _ := schema["properties"].(map[string]any)
-	property, ok := properties[field].(map[string]any)
+	schema, ok := decoded.(*orderedObject)
 	if !ok {
+		return nil, fmt.Errorf("input schema is not a JSON object")
+	}
+	rawProperties, _ := schema.get("properties")
+	properties, _ := rawProperties.(*orderedObject)
+	var property *orderedObject
+	if properties != nil {
+		rawProperty, _ := properties.get(field)
+		property, _ = rawProperty.(*orderedObject)
+	}
+	if property == nil {
 		return nil, fmt.Errorf("key field %q is not a property of the input schema", field)
 	}
-	property["minLength"] = 1
+	property.set("minLength", 1)
 	return json.Marshal(schema)
 }
 
@@ -413,4 +444,43 @@ func plainString(raw json.RawMessage) bool {
 		Logical string `json:"logicalType"`
 	}
 	return json.Unmarshal(raw, &declaration) == nil && declaration.Type == "string" && !logicalType(declaration.Logical, "string")
+}
+
+// avroAttributes are the schema attributes this package reads.
+var avroAttributes = []string{"type", "name", "namespace", "doc", "fields", "symbols", "items", "values", "logicalType", "default"}
+
+// canonical removes every object key that differs from an Avro attribute only
+// in letter case, such as "Default" or "TYPE". encoding/json matches struct
+// tags without regard to case, while Avro attribute names are case-sensitive
+// and treats such keys as plain metadata; left in, they would make the JSON
+// Schema disagree with the schema the encoder actually uses. Default values
+// are data, not schema, and are left as written.
+func canonical(schemaJSON []byte) ([]byte, error) {
+	decoder := json.NewDecoder(bytes.NewReader(schemaJSON))
+	decoder.UseNumber()
+	var document any
+	if err := decoder.Decode(&document); err != nil {
+		return nil, err
+	}
+	return json.Marshal(stripCaseVariants(document))
+}
+
+func stripCaseVariants(node any) any {
+	switch value := node.(type) {
+	case map[string]any:
+		for key, child := range value {
+			if !slices.Contains(avroAttributes, key) && slices.ContainsFunc(avroAttributes, func(attribute string) bool { return strings.EqualFold(attribute, key) }) {
+				delete(value, key)
+				continue
+			}
+			if key != "default" {
+				value[key] = stripCaseVariants(child)
+			}
+		}
+	case []any:
+		for i, child := range value {
+			value[i] = stripCaseVariants(child)
+		}
+	}
+	return node
 }

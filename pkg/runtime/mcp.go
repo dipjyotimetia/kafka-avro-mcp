@@ -82,6 +82,10 @@ func toolError(service *Service, tool Tool, err error) string {
 	if errors.As(err, &payload) {
 		return err.Error()
 	}
+	if errors.Is(err, context.Canceled) {
+		service.logger.Warn("MCP tool call cancelled before publishing finished", "tool", tool.Name, "topic", tool.Topic, "error", err)
+		return fmt.Sprintf("publishing to %q was cancelled", tool.Topic)
+	}
 	service.logger.Error("publishing an MCP tool call failed", "tool", tool.Name, "topic", tool.Topic, "subject", tool.Subject, "error", err)
 	return fmt.Sprintf("publishing to %q failed; the server log has the details", tool.Topic)
 }

@@ -8,12 +8,15 @@
 package integration
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"math/big"
 	"net"
 	"os"
+	"reflect"
 	"testing"
 	"time"
 
@@ -61,7 +64,8 @@ func TestPublishAvroRecordThroughRedpanda(t *testing.T) {
 		if result.SchemaID != id {
 			t.Fatalf("schema ID = %d, want %d", result.SchemaID, id)
 		}
-		c.consumeOne(ctx, t, "orders.created", "o-1", id)
+		value := c.consumeOne(ctx, t, "orders.created", "o-1", id)
+		assertRecord(t, schema, value, `{"orderId":"o-1"}`)
 	})
 
 	// The example's complex event, sent through the MCP tool path: the
@@ -106,27 +110,88 @@ func TestPublishAvroRecordThroughRedpanda(t *testing.T) {
 		}
 
 		value := c.consumeOne(ctx, t, "orders.placed", "o-2", id)
-		parsed, err := avro.Parse(string(schema))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var decoded map[string]any
-		if _, err := parsed.Decode(value[5:], &decoded); err != nil {
-			t.Fatalf("decoding the consumed record: %v", err)
-		}
-		if decoded["placedAt"] != int64(9007199254740993) {
-			t.Errorf("placedAt = %#v, want 2^53+1 exactly", decoded["placedAt"])
-		}
-		if receipt := decoded["attachments"].(map[string]any)["receipt"]; string(receipt.([]byte)) != "hello" {
-			t.Errorf("attachments.receipt = %#v, want the decoded bytes", receipt)
-		}
-		if parent := decoded["category"].(map[string]any)["parent"].(map[string]any); parent["name"] != "clothing" {
-			t.Errorf("category.parent = %#v", parent)
-		}
-		if discount := decoded["lines"].([]any)[0].(map[string]any)["discount"].(map[string]any); discount["code"] != "TEN" {
-			t.Errorf("lines[0].discount = %#v", discount)
-		}
+		// Every field, defaults included: placedAt must keep 2^53+1 exactly,
+		// the receipt round-trips as the bytes "hello" (re-encoded here as
+		// base64), and enums, nullable unions and the recursive category
+		// arrive as sent.
+		assertRecord(t, schema, value, `{
+			"orderId": "o-2",
+			"placedAt": 9007199254740993,
+			"status": "CONFIRMED",
+			"previousStatus": "PENDING",
+			"customer": {"id": "c-1", "email": null, "address": {"line1": "1 High St", "line2": null, "city": "London", "postcode": "N1 1AA", "country": "GB"}},
+			"shippingAddress": {"line1": "2 Low Rd", "line2": null, "city": "Leeds", "postcode": "LS1 1AA", "country": "GB"},
+			"lines": [{"sku": "s-1", "quantity": 2, "unitPriceMinor": 1250, "attributes": {}, "discount": {"code": "TEN", "amountMinor": 125}}],
+			"metadata": {"channel": "web", "campaign": null},
+			"attachments": {"receipt": "aGVsbG8="},
+			"category": {"name": "shirts", "parent": {"name": "clothing", "parent": null}},
+			"tags": [],
+			"giftWrap": false,
+			"notes": null,
+			"signature": null,
+			"priority": 1.5,
+			"total": 23.75
+		}`)
 	})
+}
+
+// assertRecord decodes a consumed Confluent-framed value and compares the whole
+// record with want. Both sides go through JSON with exact numbers, so the
+// comparison does not depend on which Go type the decoder picks for each
+// Avro type; bytes compare as their base64 encoding.
+func assertRecord(t *testing.T, schema, value []byte, want string) {
+	t.Helper()
+	parsed, err := avro.Parse(string(schema))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	rest, err := parsed.Decode(value[5:], &decoded)
+	if err != nil {
+		t.Fatalf("decoding the consumed record: %v", err)
+	}
+	if len(rest) != 0 {
+		t.Errorf("%d trailing bytes after the Avro record", len(rest))
+	}
+	got, err := json.Marshal(decoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(exactJSON(t, got), exactJSON(t, []byte(want))) {
+		t.Errorf("consumed record = %s\nwant %s", got, want)
+	}
+}
+
+func exactJSON(t *testing.T, data []byte) any {
+	t.Helper()
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		t.Fatal(err)
+	}
+	return normalizeNumbers(value)
+}
+
+// normalizeNumbers rewrites every json.Number in a canonical form, so 1.5 and
+// 1.50, or 2 and 2.0, compare equal.
+func normalizeNumbers(value any) any {
+	switch v := value.(type) {
+	case json.Number:
+		if r, ok := new(big.Rat).SetString(v.String()); ok {
+			return r.RatString()
+		}
+		return v.String()
+	case map[string]any:
+		for key, child := range v {
+			v[key] = normalizeNumbers(child)
+		}
+	case []any:
+		for i, child := range v {
+			v[i] = normalizeNumbers(child)
+		}
+	}
+	return value
 }
 
 type serverStub struct{ handler runtime.ToolHandler }

@@ -3,12 +3,15 @@ package manifest
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"go/token"
+	"io"
+	"path/filepath"
 	"regexp"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 const APIVersion = "mcp.kafka/v1alpha1"
@@ -57,6 +60,11 @@ func Load(data []byte) (*Config, error) {
 	if err := decoder.Decode(&config); err != nil {
 		return nil, fmt.Errorf("parse manifest: %w", err)
 	}
+	// A second document would otherwise be ignored, malformed or not.
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("parse manifest: must hold exactly one YAML document")
+	}
 	if config.APIVersion != APIVersion {
 		return nil, fmt.Errorf("apiVersion must be %q", APIVersion)
 	}
@@ -65,7 +73,8 @@ func Load(data []byte) (*Config, error) {
 	}
 	// The package name is interpolated straight into the generated file, so
 	// anything that is not an identifier becomes a confusing gofmt error.
-	if !token.IsIdentifier(config.Package) || token.Lookup(config.Package).IsKeyword() {
+	// "_" is not a valid package clause and "init" cannot be imported.
+	if !token.IsIdentifier(config.Package) || token.Lookup(config.Package).IsKeyword() || config.Package == "_" || config.Package == "init" {
 		return nil, fmt.Errorf("package %q is not a valid Go package name", config.Package)
 	}
 	// The generated file declares no main function, so package main would
@@ -124,6 +133,15 @@ func Load(data []byte) (*Config, error) {
 		identifiers[identifier] = event.MCP.Tool
 	}
 	return &config, nil
+}
+
+// SchemaPath resolves an event's schema path: relative paths are relative to
+// the manifest's directory, absolute paths are used as given.
+func SchemaPath(manifestPath, schema string) string {
+	if filepath.IsAbs(schema) {
+		return schema
+	}
+	return filepath.Join(filepath.Dir(manifestPath), schema)
 }
 
 // Pascal converts an MCP tool name into the Go identifier prefix used for its

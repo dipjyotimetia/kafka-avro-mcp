@@ -22,11 +22,10 @@ func Generate(configPath, outDir string) error {
 	if err != nil {
 		return err
 	}
-	base := filepath.Dir(configPath)
 	type generated struct{ name, tool, schema, input, topic, subject, key, description string }
 	events := make([]generated, 0, len(config.Events))
 	for _, event := range config.Events {
-		schema, err := os.ReadFile(filepath.Join(base, event.Schema))
+		schema, err := os.ReadFile(manifest.SchemaPath(configPath, event.Schema))
 		if err != nil {
 			return fmt.Errorf("read schema for %s: %w", event.Name, err)
 		}

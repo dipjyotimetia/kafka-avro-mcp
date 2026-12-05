@@ -6,12 +6,15 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version: '1.27.x' }
       - name: Check formatting
         run: |
@@ -28,27 +31,36 @@ jobs:
       # the library's go.mod; run it here where a Docker daemon is available.
       - run: go vet ./...
         working-directory: integration
-      - run: go test ./...
+      - run: go test -race ./...
         working-directory: integration
       - run: go run ./cmd/avro-gen-go-mcp validate --config examples/orders/kafka.mcp.yaml
       - run: go run ./cmd/avro-gen-go-mcp generate --config examples/orders/kafka.mcp.yaml --out examples/orders/gen
-      - run: git diff --exit-code
+      # git diff alone misses untracked files, e.g. a new file the generator
+      # started writing.
+      - name: Check generated code is committed
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            git status --porcelain; git diff; exit 1
+          fi
 
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version: '1.27.x' }
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          # Must be built with a Go at least as new as this module targets, or
-          # it refuses to load the config. v2.13.2's release binaries are
-          # built with Go 1.27.0.
-          version: v2.13.2
+          # Build golangci-lint with the Go that setup-go installed. A
+          # prebuilt release binary is tied to the Go it was built with and
+          # fails to read the export data of a newer Go patch release (Go
+          # 1.27.4 broke v2.13.2's Go 1.27.0 binary), so the two must not drift.
+          version: v2.15.0
+          install-mode: goinstall
       # The integration module is linted separately, since golangci-lint
       # stops at a nested go.mod.
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          version: v2.13.2
+          version: v2.15.0
+          install-mode: goinstall
           working-directory: integration

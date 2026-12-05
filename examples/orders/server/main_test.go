@@ -29,3 +29,19 @@ func TestKafkaSecurity(t *testing.T) {
 		}
 	}
 }
+
+func TestSplitBrokers(t *testing.T) {
+	got := splitBrokers(" a:9092, b:9092,, ")
+	if len(got) != 2 || got[0] != "a:9092" || got[1] != "b:9092" {
+		t.Fatalf("splitBrokers = %q", got)
+	}
+	if got := splitBrokers(" , "); len(got) != 0 {
+		t.Fatalf("blank list = %q, want none", got)
+	}
+}
+
+func TestRedactURL(t *testing.T) {
+	if got := redactURL("https://user:secret@registry:8081"); got != "https://user:xxxxx@registry:8081" {
+		t.Fatalf("redactURL = %q", got)
+	}
+}

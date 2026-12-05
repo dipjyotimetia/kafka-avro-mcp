@@ -3,9 +3,9 @@ package validate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/dipjyotimetia/kafka-avro-mcp/pkg/jsonschema"
 	"github.com/dipjyotimetia/kafka-avro-mcp/pkg/manifest"
@@ -27,7 +27,7 @@ func Config(ctx context.Context, configPath string, checker Checker) error {
 		return err
 	}
 	for _, event := range config.Events {
-		schema, err := os.ReadFile(filepath.Join(filepath.Dir(configPath), event.Schema))
+		schema, err := os.ReadFile(manifest.SchemaPath(configPath, event.Schema))
 		if err != nil {
 			return fmt.Errorf("read schema for %s: %w", event.Name, err)
 		}
@@ -58,13 +58,20 @@ func (c RegistryChecker) Check(ctx context.Context, subject string, schema []byt
 		return fmt.Errorf("no Schema Registry client configured")
 	}
 	if _, err := c.Client.LookupSchema(ctx, subject, sr.Schema{Schema: string(schema), Type: sr.TypeAvro}); err != nil {
-		return fmt.Errorf("schema is not registered: %w", err)
+		// 40401 subject not found, 40403 schema not found under the subject;
+		// anything else (auth, TLS, network) is not a registration problem.
+		var response *sr.ResponseError
+		if errors.As(err, &response) && (response.ErrorCode == 40401 || response.ErrorCode == 40403) {
+			return fmt.Errorf("schema is not registered: %w", err)
+		}
+		return fmt.Errorf("schema registry lookup failed: %w", err)
 	}
-	// -1 checks against the subject's latest version. Passing the looked-up
-	// version would compare the schema against itself and never fail; a pinned
-	// producer can legitimately hold an older version that the subject's
-	// current compatibility level no longer accepts.
-	compatible, err := c.Client.CheckCompatibility(ctx, subject, -1, sr.Schema{Schema: string(schema), Type: sr.TypeAvro})
+	// -2 checks against the subject's compatibility policy as configured,
+	// so a *_TRANSITIVE level compares against every version, not only the
+	// latest. Passing the looked-up version would compare the schema against
+	// itself and never fail; a pinned producer can legitimately hold an older
+	// version that the subject's current compatibility level no longer accepts.
+	compatible, err := c.Client.CheckCompatibility(ctx, subject, -2, sr.Schema{Schema: string(schema), Type: sr.TypeAvro})
 	if err != nil {
 		return err
 	}

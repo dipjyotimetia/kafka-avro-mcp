@@ -65,6 +65,17 @@ type Service struct {
 
 type ServiceOption func(*Service)
 
+// DefaultMaxMessageBytes is the default ceiling on a produced record. Kafka's
+// default max.message.bytes, and franz-go's default ProducerBatchMaxBytes, is
+// 1,000,012 bytes for a whole record batch; the batch and record framing
+// around a single record take well under 1,012 of those. A record under this
+// limit therefore fits a default topic, while a larger default would let a
+// record pass this check and then fail in the producer.
+const DefaultMaxMessageBytes = 999_000
+
+// WithMaxMessageBytes changes the record size ceiling. Raise it only together
+// with the topic's max.message.bytes and the producer's
+// kgo.ProducerBatchMaxBytes, leaving room for batch framing.
 func WithMaxMessageBytes(limit int) ServiceOption {
 	return func(s *Service) {
 		if limit > 0 {
@@ -96,7 +107,7 @@ func WithLogger(logger *slog.Logger) ServiceOption {
 }
 
 func NewService(resolver SchemaResolver, publisher Publisher, options ...ServiceOption) *Service {
-	service := &Service{resolver: resolver, publisher: publisher, maxMessageBytes: 1 << 20, publishTimeout: 30 * time.Second, logger: slog.Default()}
+	service := &Service{resolver: resolver, publisher: publisher, maxMessageBytes: DefaultMaxMessageBytes, publishTimeout: 30 * time.Second, logger: slog.Default()}
 	for _, option := range options {
 		option(service)
 	}

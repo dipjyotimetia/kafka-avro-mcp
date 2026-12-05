@@ -131,8 +131,8 @@ func TestSpecDescribesValidDeclarations(t *testing.T) {
 	for rule, tc := range map[string]struct{ declaration, want string }{
 		"Primitives: null":                          {`{"name":"f","type":"null"}`, `{"type":"null"}`},
 		"Primitives: boolean":                       {`{"name":"f","type":"boolean"}`, `{"type":"boolean"}`},
-		"Primitives: float":                         {`{"name":"f","type":"float"}`, `{"type":"number"}`},
-		"Primitives: double":                        {`{"name":"f","type":"double"}`, `{"type":"number"}`},
+		"Primitives: float":                         {`{"name":"f","type":"float"}`, `{"maximum":3.4028234663852886e+38,"minimum":-3.4028234663852886e+38,"type":"number"}`},
+		"Primitives: double":                        {`{"name":"f","type":"double"}`, `{"maximum":1.7976931348623157e+308,"minimum":-1.7976931348623157e+308,"type":"number"}`},
 		"Primitives: string":                        {`{"name":"f","type":"string"}`, `{"type":"string"}`},
 		"Primitives: object form equals name form":  {`{"name":"f","type":{"type":"string"}}`, `{"type":"string"}`},
 		"Primitives: object form of int":            {`{"name":"f","type":{"type":"int"}}`, `{"maximum":2147483647,"minimum":-2147483648,"type":"integer"}`},
