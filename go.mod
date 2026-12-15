@@ -3,8 +3,8 @@ module github.com/dipjyotimetia/kafka-avro-mcp
 go 1.27.0
 
 require (
-	github.com/mark3labs/mcp-go v1.7.0
-	github.com/modelcontextprotocol/go-sdk v1.9.0
+	github.com/mark3labs/mcp-go v1.9.0
+	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/twmb/avro v1.11.0
 	github.com/twmb/franz-go v1.22.4
